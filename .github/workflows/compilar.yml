@@ -46,6 +46,54 @@ jobs:
                   button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
                   button->setMinimumHeight(38);
               }''')
+          troca('launcher/ui/MainWindow.cpp', 'MainWindow::MainWindow(QWidget* parent)', r'''// Desenha os botoes da barra lateral: alinhados a esquerda e com icones claros
+          class SidebarPainter : public QObject {
+             public:
+              using QObject::QObject;
+              bool eventFilter(QObject* watched, QEvent* event) override
+              {
+                  auto* button = qobject_cast<QToolButton*>(watched);
+                  if (!button || event->type() != QEvent::Paint)
+                      return false;
+
+                  QStylePainter painter(button);
+                  QStyleOptionToolButton option;
+                  option.initFrom(button);
+                  option.subControls = QStyle::SC_ToolButton;
+                  option.state |= QStyle::State_AutoRaise;
+                  if (button->isDown())
+                      option.state |= QStyle::State_Sunken;
+                  else if (button->underMouse())
+                      option.state |= QStyle::State_Raised;
+                  painter.drawComplexControl(QStyle::CC_ToolButton, option);
+
+                  const QColor color = button->palette().color(button->isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
+                  const QRect iconRect(12, (button->height() - 20) / 2, 20, 20);
+                  QPixmap pixmap = button->icon().pixmap(iconRect.size(), button->devicePixelRatioF());
+                  // a foto da conta mantem as cores originais
+                  const bool isAccount = button->defaultAction() && button->defaultAction()->objectName() == "actionAccountsButton";
+                  if (!isAccount && !pixmap.isNull()) {
+                      QPainter tint(&pixmap);
+                      tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                      tint.fillRect(QRect(QPoint(0, 0), pixmap.size()), color);
+                  }
+                  painter.drawPixmap(iconRect, pixmap);
+                  painter.setPen(color);
+                  painter.drawText(button->rect().adjusted(44, 0, -8, 0), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextShowMnemonic, button->text());
+                  return true;
+              }
+          };
+
+          MainWindow::MainWindow(QWidget* parent)''')
+          troca('launcher/ui/MainWindow.cpp', '#include "MainWindow.h"', '#include "MainWindow.h"\n#include <QPainter>\n#include <QStylePainter>\n#include <QStyleOptionToolButton>')
+          troca('launcher/ui/MainWindow.cpp', 'button->setMinimumHeight(38);', '''button->setMinimumHeight(38);
+                button->setMinimumWidth(190);
+                if (button->defaultAction() != ui->actionCAT)
+                    button->installEventFilter(new SidebarPainter(button));''')
+          troca('launcher/Application.cpp', 'm_mainWindow->restoreGeometry(', '''if (auto* news = m_mainWindow->findChild<QToolBar*>("newsToolBar"))
+                    news->hide();
+                m_mainWindow->restoreGeometry(''')
+          troca('launcher/Application.cpp', '#include "Application.h"', '#include "Application.h"\n#include <QToolBar>')
           PY
           git diff --stat
 
@@ -64,5 +112,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Launcher-barra-lateral
+          name: Launcher-barra-v2
           path: install/**
