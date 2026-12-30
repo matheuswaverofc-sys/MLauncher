@@ -303,6 +303,71 @@ jobs:
                 static_cast<QVBoxLayout*>(home->layout())->addLayout(actions);''')
           PY
 
+      - name: Paginas integradas
+        run: |
+          python - <<'PY'
+          EMBED = 'namespace bloco {\n// Mostra uma janela original do Prism como pagina interna\ninline void embed(QStackedWidget* pages, QWidget* content, const QString& title, const QString& key,\n                  std::function<void(int)> done = {})\n{\n    auto* page = new QWidget();\n    page->setObjectName(key);\n    auto* layout = new QVBoxLayout(page);\n    auto* head = new QHBoxLayout();\n    auto* back = new QPushButton(QString::fromUtf8("\\u2039  Voltar"));\n    back->setObjectName("link");\n    head->addWidget(back);\n    head->addWidget(new QLabel(QString::fromUtf8("In\\u00EDcio  \\u203A  <b>%1</b>").arg(title.toHtmlEscaped())));\n    head->addStretch();\n    layout->addLayout(head);\n    content->setParent(page);\n    content->setWindowFlags(Qt::Widget);\n    content->setMinimumSize(0, 0);\n    layout->addWidget(content, 1);\n    pages->addWidget(page);\n    // Voltar mantem a pagina aberta, sem descartar o que foi preenchido\n    QObject::connect(back, &QPushButton::clicked, pages, [pages] { pages->setCurrentIndex(0); });\n    if (auto* dialog = qobject_cast<QDialog*>(content)) {\n        QObject::connect(dialog, &QDialog::finished, page, [pages, page, done](int result) {\n            pages->setCurrentIndex(0);\n            page->deleteLater();\n            if (done)\n                done(result);\n        });\n    } else {\n        QObject::connect(content, &QObject::destroyed, page, [pages, page] {\n            pages->setCurrentIndex(0);\n            page->deleteLater();\n        });\n    }\n    content->show();\n    pages->setCurrentWidget(page);\n}\n\n// volta a uma pagina ja aberta\ninline bool reopen(QStackedWidget* pages, const QString& key)\n{\n    auto* page = pages->findChild<QWidget*>(key, Qt::FindDirectChildrenOnly);\n    if (page)\n        pages->setCurrentWidget(page);\n    return page;\n}\n}  // namespace bloco\n'
+          import re
+          def troca(arq, a, n):
+              t = open(arq, encoding='utf-8').read()
+              assert a in t, 'trecho nao encontrado: ' + a
+              open(arq, 'w', encoding='utf-8').write(t.replace(a, n, 1))
+          F = 'launcher/ui/MainWindow.cpp'
+          A = 'launcher/Application.cpp'
+          S = 'launcher/ui/BlocoStyle.h'
+          troca(S, '#include <QtWidgets>', '#include <QtWidgets>\n#include <functional>')
+          open(S, 'a', encoding='utf-8').write(EMBED)
+          
+          # Nova instancia e modpacks
+          t = open(F, encoding='utf-8').read()
+          a = t.index('    NewInstanceDialog newInstDlg(groupName')
+          b = t.index('\n}\n', a)
+          t = t[:a] + '''    auto* pages = findChild<QStackedWidget*>("pages");
+              if (url.isEmpty() && bloco::reopen(pages, "new"))
+                  return;
+              auto* dialog = new NewInstanceDialog(groupName, url, extra_info, this);
+              bloco::embed(pages, dialog, QString::fromUtf8("Nova inst\\u00E2ncia"), "new", [this, dialog](int result) {
+                  if (!result)
+                      return;
+                  APPLICATION->settings()->set("LastUsedGroupForNewInstance", dialog->instGroup());
+                  APPLICATION->settings()->set("LastUsedInstDirForNewInstance", dialog->instDir());
+                  if (InstanceTask* task = dialog->extractTask())
+                      instanceFromInstanceTask(task);
+              });''' + t[b:]
+          # Configuracoes e contas
+          t = t.replace('APPLICATION->ShowGlobalSettings(this', 'setProperty("blocoEmbed", true), APPLICATION->ShowGlobalSettings(this')
+          open(F, 'w', encoding='utf-8').write(t)
+          
+          troca(F, 'APPLICATION->showInstanceWindow(m_selectedInstance);\n    } else {', '''auto* window = APPLICATION->showInstanceWindow(m_selectedInstance);
+                  auto* pages = findChild<QStackedWidget*>("pages");
+                  const QString key = "edit-" + m_selectedInstance->id();
+                  if (window && !bloco::reopen(pages, key))
+                      bloco::embed(pages, window, m_selectedInstance->name(), key);
+              } else {''')
+          troca(F, 'AboutDialog dialog(this);\n    dialog.exec();', '''auto* pages = findChild<QStackedWidget*>("pages");
+              if (!bloco::reopen(pages, "about"))
+                  bloco::embed(pages, new AboutDialog(this), "Sobre", "about");''')
+          troca(F, 'SkinManageDialog dialog(this, account);\n          dialog.exec();', '''auto* stack = findChild<QStackedWidget*>("pages");
+                    if (!bloco::reopen(stack, "skins"))
+                        bloco::embed(stack, new SkinManageDialog(this, account), "Skins e Capas", "skins");''')
+          
+          troca(A, '#include "Application.h"', '#include "Application.h"\n#include "ui/BlocoStyle.h"')
+          troca(A, '    emit globalSettingsAboutToOpen();\n    {', '''    emit globalSettingsAboutToOpen();
+              if (parent && parent->property("blocoEmbed").toBool()) {
+                  parent->setProperty("blocoEmbed", false);
+                  if (auto* pages = parent->findChild<QStackedWidget*>("pages")) {
+                      if (bloco::reopen(pages, "settings"))
+                          return;
+                      auto lock = std::make_shared<SettingsObject::Lock>(APPLICATION->settings());
+                      auto* dialog = new PageDialog(m_globalSettingsProvider.get(), std::move(openPage), parent);
+                      connect(dialog, &PageDialog::applied, this, &Application::globalSettingsApplied);
+                      bloco::embed(pages, dialog, QString::fromUtf8("Configura\\u00E7\\u00F5es"), "settings", [lock](int) {});
+                      return;
+                  }
+              }
+              {''')
+          PY
+
       - uses: ./.github/actions/setup-dependencies
         with:
           build-type: Release
@@ -318,5 +383,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Bloco-Launcher-v6
+          name: Bloco-Launcher-v7
           path: install/**
