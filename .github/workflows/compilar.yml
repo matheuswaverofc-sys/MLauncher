@@ -199,6 +199,110 @@ jobs:
           troca(F, 'painter.drawComplexControl(QStyle::CC_ToolButton, option);', 'painter.drawComplexControl(QStyle::CC_ToolButton, option);\n        if (button->isChecked())\n            painter.fillRect(button->rect().adjusted(4, 2, -4, -2), QColor(124, 79, 214, 70));')
           PY
 
+      - name: Refinamento visual
+        run: |
+          python - <<'PY'
+          STYLE = '#pragma once\n// Sistema visual do Bloco Launcher: tokens, estilos e animacoes\n#include <QtWidgets>\n\nnamespace bloco {\ninline const char* Accent = "#7c4fd6";\ninline int ms(int value)  // zero quando o sistema reduz animacoes\n{\n    return QApplication::style()->styleHint(QStyle::SH_Widget_Animation_Duration) == 0 ? 0 : value;\n}\n\n// camada translucida animada: usada no hover, no clique e na troca de pagina\nclass Veil : public QWidget {\n   public:\n    Veil(QWidget* parent, QColor color, int radius) : QWidget(parent), m_color(color), m_radius(radius)\n    {\n        setAttribute(Qt::WA_TransparentForMouseEvents);\n        m_color.setAlpha(0);\n        m_anim.setEasingCurve(QEasingCurve::OutCubic);\n        QObject::connect(&m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {\n            m_color.setAlpha(v.toInt());\n            update();\n        });\n    }\n    void to(int alpha, int duration)\n    {\n        setGeometry(parentWidget()->rect());\n        show();\n        raise();\n        m_anim.stop();\n        m_anim.setDuration(ms(duration));\n        m_anim.setStartValue(m_color.alpha());\n        m_anim.setEndValue(alpha);\n        m_anim.start();\n    }\n    void from(int alpha, int duration)\n    {\n        m_color.setAlpha(alpha);\n        to(0, duration);\n    }\n\n   protected:\n    void paintEvent(QPaintEvent*) override\n    {\n        QPainter p(this);\n        p.setRenderHint(QPainter::Antialiasing);\n        p.setPen(Qt::NoPen);\n        p.setBrush(m_color);\n        p.drawRoundedRect(rect(), m_radius, m_radius);\n    }\n\n   private:\n    QColor m_color;\n    int m_radius;\n    QVariantAnimation m_anim;\n};\n\ninline void fade(QWidget* widget, int duration = 200)\n{\n    auto* veil = widget->findChild<QWidget*>("fadeVeil", Qt::FindDirectChildrenOnly);\n    if (!veil) {\n        veil = new Veil(widget, QColor("#191821"), 0);\n        veil->setObjectName("fadeVeil");\n    }\n    static_cast<Veil*>(veil)->from(ms(duration) ? 255 : 0, duration);\n}\n\nclass Motion : public QObject {\n   public:\n    using QObject::QObject;\n    bool eventFilter(QObject* object, QEvent* event) override\n    {\n        auto* widget = qobject_cast<QWidget*>(object);\n        if (!widget)\n            return false;\n        const auto type = event->type();\n        if (type == QEvent::Show && (qobject_cast<QDialog*>(widget) || qobject_cast<QMenu*>(widget))) {\n            auto* anim = new QPropertyAnimation(widget, "windowOpacity", widget);\n            anim->setDuration(ms(150));\n            anim->setStartValue(0.0);\n            anim->setEndValue(1.0);\n            anim->setEasingCurve(QEasingCurve::OutCubic);\n            anim->start(QAbstractAnimation::DeleteWhenStopped);\n        }\n        const bool card = widget->objectName() == "card" && widget->height() < 120;\n        if (!card && !qobject_cast<QPushButton*>(widget))\n            return false;\n        if (type != QEvent::Enter && type != QEvent::Leave && type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease)\n            return false;\n        auto* veil = static_cast<Veil*>(widget->findChild<QWidget*>("hoverVeil", Qt::FindDirectChildrenOnly));\n        if (!veil) {\n            veil = new Veil(widget, Qt::white, card ? 12 : 9);\n            veil->setObjectName("hoverVeil");\n        }\n        if (!widget->isEnabled())\n            return false;\n        if (type == QEvent::Leave)\n            veil->to(0, 180);\n        else if (type == QEvent::MouseButtonPress)\n            veil->to(45, 80);\n        else\n            veil->to(card ? 10 : 22, 160);\n        return false;\n    }\n};\n\n// indicador que desliza ate o item ativo da barra lateral\ninline void slideIndicator(QToolBar* bar, QAction* action)\n{\n    auto* button = bar->widgetForAction(action);\n    if (!button)\n        return;\n    auto* mark = bar->findChild<QFrame*>("navMark");\n    const bool first = !mark;\n    if (first) {\n        mark = new QFrame(bar);\n        mark->setObjectName("navMark");\n        mark->setStyleSheet("QFrame#navMark{background:rgba(124,79,214,60);border-left:3px solid #9b72ee;border-radius:9px}");\n        mark->setAttribute(Qt::WA_TransparentForMouseEvents);\n        mark->show();\n    }\n    mark->lower();\n    const QRect target = button->geometry().adjusted(2, 1, -2, -1);\n    auto* anim = new QPropertyAnimation(mark, "geometry", mark);\n    anim->setDuration(first ? 0 : ms(220));\n    anim->setStartValue(first ? target : mark->geometry());\n    anim->setEndValue(target);\n    anim->setEasingCurve(QEasingCurve::InOutCubic);\n    anim->start(QAbstractAnimation::DeleteWhenStopped);\n}\n\ninline void apply()\n{\n    const QString marker = "/*bloco*/";\n    if (qApp->styleSheet().contains(marker))\n        return;\n    qApp->setStyleSheet(qApp->styleSheet() + marker + QString(R"(\nQPushButton{background:#262532;color:#eceaf2;border:1px solid #343244;border-radius:9px;padding:6px 14px;min-height:20px}\nQPushButton:default,QPushButton#primary{background:%1;border-color:%1;color:white;font-weight:600}\nQPushButton:pressed{padding-top:7px;padding-bottom:5px}\nQPushButton:focus{border-color:#9b72ee}\nQPushButton:disabled{background:#1f1e29;color:#66637a;border-color:#2a2836}\nQPushButton#icon{padding:0;border-radius:18px}\nQLineEdit,QComboBox,QSpinBox,QPlainTextEdit,QTextBrowser{background:#1f1e29;border:1px solid #312f40;border-radius:9px;padding:5px 9px;selection-background-color:%1}\nQLineEdit:focus,QComboBox:focus,QSpinBox:focus{border-color:%1}\nQMenu{background:#22212d;border:1px solid #343244;padding:6px}\nQMenu::item{padding:7px 24px;border-radius:7px}\nQMenu::item:selected{background:#3a2d5c}\nQToolTip{background:#2a2937;color:#eceaf2;border:1px solid #3c3a4e;padding:5px 8px}\nQTreeView,QListView{border:1px solid #2a2836;border-radius:10px;outline:none}\nQHeaderView::section{background:#1f1e29;border:none;padding:6px}\nQTabBar::tab{padding:7px 14px;border-radius:8px;margin:2px}\nQTabBar::tab:selected{background:#3a2d5c}\nQScrollBar:vertical{width:8px;background:transparent}\nQScrollBar:horizontal{height:8px;background:transparent}\nQScrollBar::handle{background:#3c3a4e;border-radius:4px;min-height:28px;min-width:28px}\nQScrollBar::add-line,QScrollBar::sub-line{width:0;height:0}\nQStatusBar{background:#171620;border-top:1px solid #2a2836;padding:2px 10px}\nQStatusBar QLabel{color:#9a97ab;padding:2px 10px}\nQStatusBar::item{border:none;border-left:1px solid #2a2836}\nQFrame#card{background:#201f2a;border:1px solid #2e2c3b;border-radius:12px}\n)").arg(Accent));\n    static auto* motion = new Motion(qApp);\n    qApp->installEventFilter(motion);\n}\n}  // namespace bloco\n'
+          def troca(arq, a, n):
+              t = open(arq, encoding='utf-8').read()
+              assert a in t, 'trecho nao encontrado: ' + a
+              open(arq, 'w', encoding='utf-8').write(t.replace(a, n, 1))
+          F = 'launcher/ui/MainWindow.cpp'
+          open('launcher/ui/BlocoStyle.h', 'w', encoding='utf-8').write(STYLE)
+          troca(F, '#include <memory>', '#include <memory>\n#include "ui/BlocoStyle.h"')
+          troca(F, '        if (button->isChecked())\n            painter.fillRect(button->rect().adjusted(4, 2, -4, -2), QColor(124, 79, 214, 70));', '')
+          troca(F, 'mark(0);\n', '''mark(0);
+                bloco::apply();
+                connect(APPLICATION, &Application::globalSettingsApplied, this, [] { bloco::apply(); });
+                connect(pageStack, &QStackedWidget::currentChanged, this, [this, pageStack, homeNav, listNav](int page) {
+                    bloco::fade(pageStack->currentWidget());
+                    bloco::slideIndicator(ui->mainToolBar, page == 0 ? homeNav : listNav);
+                });
+                QTimer::singleShot(100, this, [this, homeNav] { bloco::slideIndicator(ui->mainToolBar, homeNav); });
+          ''')
+          troca(F, 'fact->setText(QString::fromUtf8(facts[*index][0])); };', 'fact->setText(QString::fromUtf8(facts[*index][0]));\n            bloco::fade(fact); };')
+          troca(F, 'auto* play = new QPushButton(QString::fromUtf8("\\u25B6"));', 'auto* play = new QPushButton(QString::fromUtf8("\\u25B6"));\n            play->setObjectName("primary");\n            play->setToolTip("Jogar");')
+          troca(F, 'options->setFixedSize(28, 36);', 'options->setFixedSize(36, 36);\n            options->setObjectName("icon");\n            options->setToolTip(QString::fromUtf8("Mais a\\u00E7\\u00F5es"));')
+          PY
+
+      - name: Acabamento grafite
+        run: |
+          python - <<'PY'
+          EXTRA = 'namespace bloco {\n// icones de linha proprios, desenhados numa grade 24x24\ninline QIcon line(const QString& name)\n{\n    QPixmap pm(48, 48);\n    pm.fill(Qt::transparent);\n    QPainter p(&pm);\n    p.setRenderHint(QPainter::Antialiasing);\n    p.scale(2, 2);\n    p.setPen(QPen(Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));\n    auto poly = [&p](std::initializer_list<QPointF> pts) { p.drawPolyline(QPolygonF(QList<QPointF>(pts))); };\n    if (name == "home") {\n        poly({ { 3, 11 }, { 12, 3 }, { 21, 11 } });\n        poly({ { 5, 10 }, { 5, 21 }, { 19, 21 }, { 19, 10 } });\n    } else if (name == "cube") {\n        poly({ { 12, 3 }, { 20, 7 }, { 20, 17 }, { 12, 21 }, { 4, 17 }, { 4, 7 }, { 12, 3 } });\n        poly({ { 4, 7 }, { 12, 11 }, { 20, 7 } });\n        poly({ { 12, 11 }, { 12, 21 } });\n    } else if (name == "packs") {\n        for (int x : { 4, 14 })\n            for (int y : { 4, 14 })\n                p.drawRoundedRect(x, y, 6, 6, 1.5, 1.5);\n    } else if (name == "user") {\n        p.drawEllipse(QPointF(12, 8), 4, 4);\n        p.drawArc(QRectF(5, 14, 14, 13), 0, 180 * 16);\n    } else if (name == "shirt") {\n        poly({ { 9, 4 }, { 3, 7 }, { 5, 12 }, { 7, 11 }, { 7, 20 }, { 17, 20 }, { 17, 11 }, { 19, 12 }, { 21, 7 }, { 15, 4 }, { 12, 6 }, { 9, 4 } });\n    } else if (name == "gear") {\n        p.drawEllipse(QPointF(12, 12), 3, 3);\n        p.drawEllipse(QPointF(12, 12), 7, 7);\n        for (int i = 0; i < 8; i++) {\n            p.save();\n            p.translate(12, 12);\n            p.rotate(i * 45);\n            p.drawLine(0, -7, 0, -10);\n            p.restore();\n        }\n    } else if (name == "log") {\n        p.drawRoundedRect(5, 3, 14, 18, 2, 2);\n        for (int y : { 8, 12, 16 })\n            p.drawLine(9, y, 15, y);\n    } else {\n        p.drawEllipse(QPointF(12, 12), 9, 9);\n        p.drawLine(12, 11, 12, 16);\n        p.drawPoint(12, 8);\n    }\n    p.end();\n    return QIcon(pm);\n}\n\n// paleta grafite neutra\ninline void graphite()\n{\n    const QString marker = "/*grafite*/";\n    if (qApp->styleSheet().contains(marker))\n        return;\n    qApp->setStyleSheet(qApp->styleSheet() + marker + R"(\nQMainWindow,QDialog,QStackedWidget,QScrollArea,QScrollArea>QWidget>QWidget{background:#373a40;color:#eceef2}\nQLabel{background:transparent;color:#e4e6ea}\nQToolBar{background:#32353a;border:none;border-right:1px solid #484b52;padding:8px}\nQToolBar QLabel#section{color:#8d919a;font-size:10px;font-weight:600;padding:12px 6px 4px 6px}\nQFrame#card{background:#43464d;border:1px solid #565a62;border-radius:12px}\nQPushButton{background:#3f4249;border:1px solid #585c64;color:#eceef2}\nQPushButton#primary{background:#7c4fd6;border-color:#7c4fd6;color:white}\nQPushButton#link{background:transparent;border:none;color:#c3c6cd}\nQLineEdit{background:#3f4249;border:1px solid #585c64;min-height:22px}\nQStatusBar{background:#32353a;border-top:1px solid #484b52}\n)");\n}\n}  // namespace bloco\n'
+          def troca(arq, a, n):
+              t = open(arq, encoding='utf-8').read()
+              assert a in t, 'trecho nao encontrado: ' + a
+              open(arq, 'w', encoding='utf-8').write(t.replace(a, n, 1))
+          F = 'launcher/ui/MainWindow.cpp'
+          open('launcher/ui/BlocoStyle.h', 'a', encoding='utf-8').write(EXTRA)
+          troca(F, 'bloco::apply(); });', 'bloco::apply(); bloco::graphite(); });')
+          troca(F, '      bloco::apply();\n', '''      bloco::apply();
+                bloco::graphite();
+                // reorganiza a barra lateral em secoes
+                for (auto* action : ui->mainToolBar->actions())
+                    if (action->isSeparator())
+                        action->setVisible(false);
+                ui->mainToolBar->removeAction(ui->actionAddInstance);
+                ui->mainToolBar->removeAction(ui->actionFoldersButton);
+                ui->mainToolBar->removeAction(ui->actionCAT);
+                auto section = [this](QAction* before, const QString& title) {
+                    auto* label = new QLabel(title);
+                    label->setObjectName("section");
+                    ui->mainToolBar->insertWidget(before, label);
+                };
+                section(homeNav, "LAUNCHER");
+                QAction* accounts = nullptr;
+                for (auto* action : ui->mainToolBar->actions()) {
+                    const QString text = action->text();
+                    if (action == homeNav) action->setIcon(bloco::line("home"));
+                    else if (action == listNav) action->setIcon(bloco::line("cube"));
+                    else if (text == "Modpacks") action->setIcon(bloco::line("packs"));
+                    else if (text == "Contas") { action->setIcon(bloco::line("user")); accounts = action; }
+                    else if (text == "Skins e Capas") action->setIcon(bloco::line("shirt"));
+                    else if (text == "Logs") action->setIcon(bloco::line("log"));
+                    else if (text == "Sobre" || action == ui->actionHelpButton) action->setIcon(bloco::line("info"));
+                    else if (action == ui->actionSettings) action->setIcon(bloco::line("gear"));
+                }
+                section(accounts, QString::fromUtf8("PERSONALIZA\\u00C7\\u00C3O"));
+                section(ui->actionSettings, "SISTEMA");
+          ''')
+          troca(F, 'nav(nullptr, "about", "Sobre"', 'nav(ui->actionCheckUpdate, "about", "Sobre"')
+          troca(F, 'nav(nullptr, "log", "Logs"', 'nav(ui->actionCheckUpdate, "log", "Logs"')
+          troca(F, 'button->setMinimumHeight(38);', 'button->setMinimumHeight(34);')
+          # resumo com numeros reais e atalhos no rodape da pagina inicial
+          troca(F, 'root->addWidget(banner);', '''root->addWidget(banner);
+                  auto* stats = new QFrame(this);
+                  stats->setObjectName("card");
+                  auto* statsRow = new QHBoxLayout(stats);
+                  statsRow->setContentsMargins(18, 10, 18, 10);
+                  for (auto** label : { &m_total, &m_running, &m_ram }) {
+                      *label = new QLabel();
+                      statsRow->addWidget(*label, 1);
+                  }
+                  root->addWidget(stats);''')
+          troca(F, 'auto* list = APPLICATION->instances();\n        int shown = 0;', '''auto* list = APPLICATION->instances();
+                  int running = 0;
+                  for (int i = 0; i < list->count(); i++)
+                      running += list->at(i)->isRunning() ? 1 : 0;
+                  m_total->setText(QString::fromUtf8("<b>%1</b>  inst\\u00E2ncias").arg(list->count()));
+                  m_running->setText(QString::fromUtf8("<b>%1</b>  em execu\\u00E7\\u00E3o").arg(running));
+                  m_ram->setText(QString::fromUtf8("<b>%1</b>  MB de RAM m\\u00E1x.").arg(APPLICATION->settings()->get("MaxMemAlloc").toInt()));
+                  int shown = 0;''')
+          troca(F, 'QGridLayout* m_grid;', 'QGridLayout* m_grid;\n    QLabel* m_total;\n    QLabel* m_running;\n    QLabel* m_ram;')
+          troca(F, 'auto* seeAll = new QPushButton("Ver todas");', 'auto* seeAll = new QPushButton("Ver todas");\n        seeAll->setObjectName("link");')
+          troca(F, 'pages->addWidget(home);', '''pages->addWidget(home);
+                auto* actions = new QHBoxLayout();
+                auto* create = new QPushButton(QString::fromUtf8("+  Nova inst\\u00E2ncia"));
+                connect(create, &QPushButton::clicked, this, [this] { addInstance(); });
+                auto* folders = new QPushButton("Pastas");
+                connect(folders, &QPushButton::clicked, this,
+                        [this, folders] { ui->foldersMenu->popup(folders->mapToGlobal(QPoint(0, 0))); });
+                actions->addWidget(create);
+                actions->addWidget(folders);
+                actions->addStretch();
+                static_cast<QVBoxLayout*>(home->layout())->addLayout(actions);''')
+          PY
+
       - uses: ./.github/actions/setup-dependencies
         with:
           build-type: Release
@@ -214,5 +318,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Bloco-Launcher-v4
+          name: Bloco-Launcher-v6
           path: install/**
