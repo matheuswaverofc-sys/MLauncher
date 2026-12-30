@@ -1,0 +1,68 @@
+name: Compilar launcher
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_PLATFORM: custom
+      ARTIFACT_NAME: ""
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: PrismLauncher/PrismLauncher
+          ref: 12.0.0
+          submodules: true
+
+      - name: Aplicar barra lateral
+        run: |
+          python - <<'PY'
+          def troca(arq, antigo, novo):
+              t = open(arq, encoding='utf-8').read()
+              assert antigo in t, 'trecho nao encontrado em ' + arq
+              open(arq, 'w', encoding='utf-8').write(t.replace(antigo, novo, 1))
+
+          ui = 'launcher/ui/MainWindow.ui'
+          t = open(ui, encoding='utf-8').read()
+          a = t.index('name="mainToolBar"')
+          b = t.index('</widget>', a)
+          bloco = t[a:b]
+          bloco = bloco.replace('Qt::ToolBarArea::BottomToolBarArea|Qt::ToolBarArea::TopToolBarArea', 'Qt::ToolBarArea::LeftToolBarArea')
+          bloco = bloco.replace('<enum>TopToolBarArea</enum>', '<enum>LeftToolBarArea</enum>')
+          open(ui, 'w', encoding='utf-8').write(t[:a] + bloco + t[b:])
+
+          troca('launcher/ui/MainWindow.cpp',
+                'ui->mainToolBar->insertWidget(ui->actionAccountsButton, spacer);',
+                '''ui->mainToolBar->insertWidget(ui->actionAccountsButton, spacer);
+
+              // Barra lateral: botoes da mesma largura
+              ui->mainToolBar->setIconSize(QSize(22, 22));
+              for (auto* button : ui->mainToolBar->findChildren<QToolButton*>()) {
+                  button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+                  button->setMinimumHeight(38);
+              }''')
+          PY
+          git diff --stat
+
+      - uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: Release
+          artifact-name: Windows-MSVC
+          vcvars-arch: amd64
+          qt-version: 6.11.2
+
+      - run: cmake --preset ci -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
+      - run: cmake --build --preset ci --config Release
+      - run: |
+          cmake --install build --config Release
+          cmake --install build --config Release --component portable
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Launcher-barra-lateral
+          path: install/**
