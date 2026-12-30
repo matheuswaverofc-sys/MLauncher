@@ -94,8 +94,110 @@ jobs:
                     news->hide();
                 m_mainWindow->restoreGeometry(''')
           troca('launcher/Application.cpp', '#include "Application.h"', '#include "Application.h"\n#include <QToolBar>')
+          troca('launcher/ui/MainWindow.cpp', 'MainWindow::MainWindow(QWidget* parent)', r'''// Banner da tela inicial. A imagem vem de banner.jpg, na pasta do launcher
+          class HomeBanner : public QWidget {
+             public:
+              HomeBanner(std::function<void()> play, QWidget* parent) : QWidget(parent), m_image(QCoreApplication::applicationDirPath() + "/banner.jpg")
+              {
+                  setFixedHeight(190);
+                  auto* button = new QPushButton(QString::fromUtf8("\u25B6  Jogar agora"), this);
+                  button->setStyleSheet("QPushButton{background:#7c4fd6;color:white;border:none;border-radius:8px;font-weight:600}"
+                                        "QPushButton:hover{background:#8d62e3}");
+                  button->setCursor(Qt::PointingHandCursor);
+                  button->setGeometry(34, 128, 150, 38);
+                  connect(button, &QPushButton::clicked, this, [play] { play(); });
+              }
+              QString playerName;
+
+             protected:
+              void paintEvent(QPaintEvent*) override
+              {
+                  QPainter painter(this);
+                  painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+                  const QRect area = rect().adjusted(12, 12, -12, -6);
+                  QPainterPath clip;
+                  clip.addRoundedRect(area, 12, 12);
+                  painter.setClipPath(clip);
+                  painter.fillRect(area, QColor("#2a2140"));
+                  if (!m_image.isNull()) {
+                      const QSize size = m_image.size().scaled(area.size(), Qt::KeepAspectRatioByExpanding);
+                      QRect target(QPoint(), size);
+                      target.moveCenter(area.center());
+                      painter.drawPixmap(target, m_image);
+                  }
+                  QLinearGradient shade(area.topLeft(), area.topRight());
+                  shade.setColorAt(0, QColor(18, 16, 26, 235));
+                  shade.setColorAt(0.75, QColor(18, 16, 26, 40));
+                  painter.fillRect(area, shade);
+
+                  QFont font = painter.font();
+                  font.setPixelSize(24);
+                  font.setBold(true);
+                  painter.setFont(font);
+                  painter.setPen(Qt::white);
+                  const QString hello = playerName.isEmpty() ? QString("Bem-vindo!") : QString("Bem-vindo de volta, %1!").arg(playerName);
+                  painter.drawText(34, 66, hello);
+                  font.setPixelSize(15);
+                  font.setBold(false);
+                  painter.setFont(font);
+                  painter.setPen(QColor("#d5d1e0"));
+                  painter.drawText(34, 98, QString::fromUtf8("Pronto para sua pr\u00F3xima aventura?"));
+              }
+
+             private:
+              QPixmap m_image;
+          };
+
+          MainWindow::MainWindow(QWidget* parent)''')
+          troca('launcher/ui/MainWindow.cpp', '#include <QPainter>', '#include <QPainter>\n#include <QPainterPath>\n#include <QPushButton>\n#include <functional>')
+          troca('launcher/ui/MainWindow.cpp', 'ui->horizontalLayout->addWidget(view);', '''auto* banner = new HomeBanner(
+                    [this] {
+                        auto* instance = m_selectedInstance;
+                        if (!instance && APPLICATION->instances()->count() > 0)
+                            instance = APPLICATION->instances()->at(0);
+                        if (!instance)
+                            addInstance();
+                        else if (!instance->isRunning())
+                            APPLICATION->launch(instance);
+                    },
+                    this);
+                auto refreshName = [banner] {
+                    auto account = APPLICATION->accounts()->defaultAccount();
+                    banner->playerName = account ? account->profileName() : QString();
+                    banner->update();
+                };
+                refreshName();
+                connect(APPLICATION->accounts(), &AccountList::defaultAccountChanged, banner, refreshName);
+                connect(APPLICATION->accounts(), &AccountList::listChanged, banner, refreshName);
+                auto* column = new QVBoxLayout();
+                column->setSpacing(0);
+                column->addWidget(banner);
+                column->addWidget(view, 1);
+                ui->horizontalLayout->addLayout(column);''')
           PY
           git diff --stat
+
+      - name: Aplicar Bloco Launcher
+        run: |
+          python - <<'PY'
+          BLOCO = '// Bloco Launcher: pagina inicial com cards reais, pesquisa e curiosidades\nclass BlocoHome : public QWidget {\n   public:\n    using Action = std::function<void(MinecraftInstance*, int)>;  // 0 jogar, 1 editar, 2 pasta, 3 excluir\n    BlocoHome(QWidget* banner, Action action, std::function<void()> all, QWidget* parent) : QWidget(parent), m_action(action)\n    {\n        setStyleSheet("QFrame#card{background:#201f2a;border:1px solid #2e2c3b;border-radius:10px}");\n        auto* root = new QVBoxLayout(this);\n        m_search = new QLineEdit(this);\n        m_search->setPlaceholderText(QString::fromUtf8("Buscar inst\\u00E2ncias..."));\n        root->addWidget(m_search);\n        root->addWidget(banner);\n        auto* row = new QHBoxLayout();\n        root->addLayout(row, 1);\n\n        auto* left = new QVBoxLayout();\n        row->addLayout(left, 1);\n        auto* head = new QHBoxLayout();\n        head->addWidget(new QLabel(QString::fromUtf8("<h3>Minhas Inst\\u00E2ncias</h3>")), 1);\n        auto* seeAll = new QPushButton("Ver todas");\n        connect(seeAll, &QPushButton::clicked, this, [all] { all(); });\n        head->addWidget(seeAll);\n        left->addLayout(head);\n        auto* scroll = new QScrollArea();\n        scroll->setWidgetResizable(true);\n        scroll->setFrameShape(QFrame::NoFrame);\n        auto* holder = new QWidget();\n        m_grid = new QGridLayout(holder);\n        m_grid->setAlignment(Qt::AlignTop);\n        scroll->setWidget(holder);\n        left->addWidget(scroll, 1);\n\n        auto* side = new QFrame();\n        side->setObjectName("card");\n        side->setFixedWidth(210);\n        auto* box = new QVBoxLayout(side);\n        box->addWidget(new QLabel("Curiosidades"));\n        box->addWidget(new QLabel(QString::fromUtf8("<h3>Voc\\u00EA sabia?</h3>")));\n        auto* fact = new QLabel();\n        fact->setWordWrap(true);\n        box->addWidget(fact);\n        auto* more = new QPushButton("Saber mais");\n        auto* next = new QPushButton("Outra curiosidade");\n        box->addWidget(more);\n        box->addWidget(next);\n        box->addStretch();\n        row->addWidget(side);\n\n        static const char* facts[][2] = {\n            { "Um bloco de grama vira terra quando \\u00E9 coberto por um bloco opaco.", "Grass_Block" },\n            { "O Creeper surgiu de um erro ao criar o modelo do porco.", "Creeper" },\n            { "Endermen sofrem dano em contato com \\u00E1gua.", "Enderman" },\n            { "Creepers fogem de gatos.", "Cat" },\n            { "Tentar dormir em uma cama no Nether causa uma explos\\u00E3o.", "Bed" }\n        };\n        auto index = std::make_shared<int>(0);\n        auto show = [fact, index] { fact->setText(QString::fromUtf8(facts[*index][0])); };\n        show();\n        connect(next, &QPushButton::clicked, this, [index, show] {\n            *index = (*index + 1) % 5;\n            show();\n        });\n        connect(more, &QPushButton::clicked, this,\n                [index] { QDesktopServices::openUrl(QUrl(QString("https://minecraft.wiki/w/") + facts[*index][1])); });\n        connect(m_search, &QLineEdit::textChanged, this, [this] { rebuild(); });\n    }\n\n    void rebuild()\n    {\n        while (auto* item = m_grid->takeAt(0)) {\n            if (item->widget()) {\n                item->widget()->hide();\n                item->widget()->deleteLater();\n            }\n            delete item;\n        }\n        auto* list = APPLICATION->instances();\n        int shown = 0;\n        for (int i = 0; i < list->count(); i++) {\n            MinecraftInstance* inst = list->at(i);\n            if (!inst->name().contains(m_search->text(), Qt::CaseInsensitive))\n                continue;\n            auto* card = new QFrame();\n            card->setObjectName("card");\n            card->setFixedHeight(84);\n            auto* layout = new QHBoxLayout(card);\n            auto* icon = new QLabel();\n            icon->setPixmap(APPLICATION->icons()->getIcon(inst->iconKey()).pixmap(48, 48));\n            layout->addWidget(icon);\n            const qint64 last = inst->lastLaunch();\n            const QString when = last > 0 ? QDateTime::fromMSecsSinceEpoch(last).toString("dd/MM/yyyy HH:mm") : QString("nunca");\n            auto* text = new QLabel(QString::fromUtf8("%1\\n%2\\n\\u00DAltima vez: %3").arg(inst->name(), version(inst), when));\n            text->setTextFormat(Qt::PlainText);\n            text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);\n            layout->addWidget(text, 1);\n            auto* play = new QPushButton(QString::fromUtf8("\\u25B6"));\n            play->setFixedSize(36, 36);\n            connect(play, &QPushButton::clicked, this, [this, inst] { m_action(inst, 0); });\n            layout->addWidget(play);\n            auto* options = new QPushButton(QString::fromUtf8("\\u22EE"));\n            options->setFixedSize(28, 36);\n            auto* menu = new QMenu(options);\n            const char* names[] = { "Editar e mods", "Abrir pasta", "Excluir" };\n            for (int a = 0; a < 3; a++)\n                connect(menu->addAction(names[a]), &QAction::triggered, this, [this, inst, a] { m_action(inst, a + 1); });\n            connect(options, &QPushButton::clicked, this,\n                    [menu, options] { menu->popup(options->mapToGlobal(QPoint(0, options->height()))); });\n            layout->addWidget(options);\n            m_grid->addWidget(card, shown / 2, shown % 2);\n            shown++;\n        }\n        if (shown == 0)\n            m_grid->addWidget(new QLabel(QString::fromUtf8("Nenhuma inst\\u00E2ncia encontrada.")), 0, 0);\n    }\n\n   private:\n    // le a versao e o carregador direto do mmc-pack.json\n    static QString version(MinecraftInstance* inst)\n    {\n        QFile file(inst->instanceRoot() + "/mmc-pack.json");\n        if (!file.open(QIODevice::ReadOnly))\n            return {};\n        QString game, loader;\n        for (const auto& value : QJsonDocument::fromJson(file.readAll()).object().value("components").toArray()) {\n            const auto part = value.toObject();\n            const QString uid = part.value("uid").toString();\n            if (uid == "net.minecraft")\n                game = part.value("version").toString();\n            else if (uid == "net.minecraftforge")\n                loader = "Forge";\n            else if (uid == "net.neoforged")\n                loader = "NeoForge";\n            else if (uid == "net.fabricmc.fabric-loader")\n                loader = "Fabric";\n            else if (uid == "org.quiltmc.quilt-loader")\n                loader = "Quilt";\n        }\n        return loader.isEmpty() ? game : game + " - " + loader;\n    }\n    Action m_action;\n    QLineEdit* m_search;\n    QGridLayout* m_grid;\n};\n'
+          HOME = 'auto* pages = new QStackedWidget(this);\n      pages->setObjectName("pages");\n      auto* home = new BlocoHome(\n          banner,\n          [this](MinecraftInstance* instance, int what) {\n              setSelectedInstanceById(instance->id());\n              m_selectedInstance = instance;\n              if (what == 0 && !instance->isRunning())\n                  APPLICATION->launch(instance);\n              else if (what == 1)\n                  on_actionEditInstance_triggered();\n              else if (what == 2)\n                  ui->actionViewSelectedInstFolder->trigger();\n              else if (what == 3)\n                  ui->actionDeleteInstance->trigger();\n          },\n          [pages] { pages->setCurrentIndex(1); }, this);\n      pages->addWidget(home);\n      pages->addWidget(view);\n      connect(pages, &QStackedWidget::currentChanged, this, [this, home](int page) {\n          ui->instanceToolBar->setVisible(page == 1);\n          if (page == 0)\n              home->rebuild();\n      });\n      auto refreshHome = [home] { QTimer::singleShot(0, home, [home] { home->rebuild(); }); };\n      auto* list = APPLICATION->instances();\n      connect(list, &QAbstractItemModel::rowsInserted, home, refreshHome);\n      connect(list, &QAbstractItemModel::rowsRemoved, home, refreshHome);\n      connect(list, &QAbstractItemModel::modelReset, home, refreshHome);\n      connect(list, &QAbstractItemModel::dataChanged, home, refreshHome);\n      QTimer::singleShot(0, this, [this, home] {\n          ui->instanceToolBar->hide();\n          home->rebuild();\n      });\n      ui->horizontalLayout->addWidget(pages);\n'
+          NAV = '// Bloco Launcher: marca e navegacao\n      setWindowTitle("Bloco Launcher");\n      auto* brand = new QLabel(QString::fromUtf8("<span style=\'color:#62b84a\'>\\u25A0</span>  <b>Bloco Launcher</b>"));\n      brand->setContentsMargins(12, 10, 8, 14);\n      ui->mainToolBar->insertWidget(ui->actionAddInstance, brand);\n      auto* pageStack = findChild<QStackedWidget*>("pages");\n      auto nav = [this](QAction* before, const QString& icon, const QString& text, std::function<void()> open) {\n          auto* action = new QAction(QIcon::fromTheme(icon), text, this);\n          connect(action, &QAction::triggered, this, [open] { open(); });\n          ui->mainToolBar->insertAction(before, action);\n          return action;\n      };\n      auto* first = ui->actionAddInstance;\n      auto* homeNav = nav(first, "about", QString::fromUtf8("In\\u00EDcio"), [pageStack] { pageStack->setCurrentIndex(0); });\n      auto* listNav = nav(first, "viewfolder", QString::fromUtf8("Inst\\u00E2ncias"), [pageStack] { pageStack->setCurrentIndex(1); });\n      nav(first, "new", "Modpacks", [this] { addInstance(); });\n      nav(first, "accounts", "Contas", [this] { APPLICATION->ShowGlobalSettings(this, "accounts"); });\n      nav(first, "custom-commands", "Skins e Capas", [this] {\n          auto account = APPLICATION->accounts()->defaultAccount();\n          if (!account) {\n              APPLICATION->ShowGlobalSettings(this, "accounts");\n              return;\n          }\n          SkinManageDialog dialog(this, account);\n          dialog.exec();\n      });\n      nav(nullptr, "about", "Sobre", [this] { ui->actionAbout->trigger(); });\n      nav(nullptr, "log", "Logs", [this] { ui->actionViewLog->trigger(); });\n      for (auto* action : { homeNav, listNav })\n          action->setCheckable(true);\n      auto mark = [homeNav, listNav](int page) {\n          homeNav->setChecked(page == 0);\n          listNav->setChecked(page == 1);\n      };\n      mark(0);\n      connect(pageStack, &QStackedWidget::currentChanged, this, mark);\n      auto* memory = new QLabel(QString::fromUtf8("Bloco Launcher | RAM m\\u00E1x.: %1 MB").arg(APPLICATION->settings()->get("MaxMemAlloc").toInt()));\n      statusBar()->addPermanentWidget(memory);\n\n      \n'
+          def troca(arq, a, n):
+              t = open(arq, encoding='utf-8').read()
+              assert a in t, 'trecho nao encontrado: ' + a
+              open(arq, 'w', encoding='utf-8').write(t.replace(a, n, 1))
+          F = 'launcher/ui/MainWindow.cpp'
+          troca(F, 'MainWindow::MainWindow(QWidget* parent)', BLOCO + '\nMainWindow::MainWindow(QWidget* parent)')
+          troca(F, '#include <QPainter>', '#include <QPainter>\n#include <QtWidgets>\n#include <QDesktopServices>\n#include <QJsonArray>\n#include <QJsonDocument>\n#include <QJsonObject>\n#include <memory>')
+          t = open(F, encoding='utf-8').read()
+          a = t.index('auto* column = new QVBoxLayout();')
+          end = 'ui->horizontalLayout->addLayout(column);'
+          b = t.index(end) + len(end)
+          open(F, 'w', encoding='utf-8').write(t[:a] + HOME + t[b:])
+          troca(F, '// Barra lateral: botoes da mesma largura', NAV + '// Barra lateral: botoes da mesma largura')
+          troca(F, 'painter.drawComplexControl(QStyle::CC_ToolButton, option);', 'painter.drawComplexControl(QStyle::CC_ToolButton, option);\n        if (button->isChecked())\n            painter.fillRect(button->rect().adjusted(4, 2, -4, -2), QColor(124, 79, 214, 70));')
+          PY
 
       - uses: ./.github/actions/setup-dependencies
         with:
@@ -112,5 +214,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Launcher-barra-v2
+          name: Bloco-Launcher-v4
           path: install/**
